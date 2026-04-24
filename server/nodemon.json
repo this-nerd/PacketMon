@@ -1,0 +1,6 @@
+{
+  "watch": ["index.ts", "proxy.ts"],
+  "ext": "ts",
+  "ignore": ["packet_dict.json", "*.json"],
+  "exec": "ts-node index.ts"
+}

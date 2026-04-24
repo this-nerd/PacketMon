@@ -1,0 +1,730 @@
+{
+  "0x30": {
+    "name": "Battle Initialization",
+    "description": "Server initiates a battle (wild encounter or trainer). Packet size varies by trainer party size (Lass=44 bytes, Cool Trainer=71 bytes — approximately ~27 bytes per additional Pokémon in party). Layout: [1]=encounter type (0x01=trainer battle, other=wild), [2]=transaction token (matches RX 0x21 [15] from the NPC interaction that triggered the battle), [3+]=battle parameters encoding the Pokémon teams, levels, and possibly prize money — not yet fully decoded. Prize money has not been identified in any captured packet; likely embedded in the battle parameter block and credited server-side.",
+    "direction": "RX",
+    "tags": [
+      "battle",
+      "encounter",
+      "trainer"
+    ]
+  },
+  "0x00": {
+    "name": "Client Hello / Version",
+    "description": "Initial handshake packet sent by the client on connection.",
+    "direction": "TX",
+    "tags": [
+      "handshake"
+    ]
+  },
+  "0x01": {
+    "name": "ECDH Handshake / Session Identity",
+    "description": "Context-dependent — same opcode used on both login server and game server connections. LOGIN SERVER RX: Server sends ephemeral ECDH public key, DER signature, and hash size for key exchange. GAME SERVER TX: Client sends system info and ROM identity report to the server — very large packet (~600 bytes) containing UTF-16 strings: ROM names declared (BPRE=FireRed, BPEE=Emerald, IPGE=HeartGold, IRBO=Black), CPU model, OS, JVM version, GPU info. NOTE: ROM hashes are NOT included — only ROM names are declared. ROM integrity verification is CLIENT-SIDE ONLY; the server trusts the client's ROM declaration without verification. GAME SERVER RX: Server echoes back the player's username in UTF-16 at [3+] alongside session data and a session ID.",
+    "direction": "BOTH",
+    "tags": [
+      "handshake",
+      "auth",
+      "login",
+      "crypto"
+    ]
+  },
+  "0x02": {
+    "name": "ECDH Key Exchange / Character State",
+    "description": "Context-dependent — same opcode used on both login server and game server connections. LOGIN SERVER TX: Client sends its 65-byte uncompressed ECDH public key (P-256) to complete the key exchange. GAME SERVER RX (CRITICAL): Server sends the full character state packet after map load (~400+ bytes). CONFIRMED: [18-19]=money balance LE uint16 (e.g. 0x0264=612 Pokédollars). Distinguishable from ECDH: character state is >200 bytes and payload[0] is NOT 0x41 (the ECDH key length marker). GAME SERVER TX: Client sends a 1-byte ACK (opcode only, no payload) after receiving RX 0xF3 map load.",
+    "direction": "BOTH",
+    "tags": [
+      "handshake",
+      "auth",
+      "login",
+      "money",
+      "crypto"
+    ]
+  },
+  "0x76": {
+    "name": "Login Credentials",
+    "description": "Client sends encrypted username and password.",
+    "direction": "TX",
+    "tags": [
+      "auth",
+      "login"
+    ]
+  },
+  "0x09": {
+    "name": "Login Response (RX) / PC Storage Move (TX)",
+    "description": "Bidirectional packet handling session start and PC boxes. RX: Server reply to login credentials. Contains session token or character list. TX: Client moves a Pokémon between the Party and the PC Box. Layout TX: [1]=Action Type (0x01=Deposit, 0x00=Withdraw), [2-3]=Source Slot LE uint16, [4]=Destination Box ID/Type (0x00=PC Box 1, 0x01=Party), [5-6]=Destination Slot LE uint16. CONFIRMED VALIDATION: The server successfully mitigates race conditions (Packet Storms). Rapidly sending multiple Deposit requests for the same Pokémon results in only one successful move, meaning the backend utilizes proper database locking/transactions when moving entity records.",
+    "direction": "BOTH",
+    "tags": [
+      "auth",
+      "login",
+      "pc",
+      "pokemon",
+      "inventory",
+      "anti-cheat"
+    ]
+  },
+  "0x22": {
+    "name": "Talk to NPC / Open Dialogue",
+    "description": "Client targets a specific NPC entity to open dialogue or a shop. Establishes the NPC session used to validate subsequent TX 0x23 buy requests. Layout: [2-3]=NPC entity reference LE uint16, [4-7]=NPC entity ID (4-byte), [8]=transaction token (echoed in server responses), [9+]=unknown session/auth bytes. Server responds with RX 0x21 (shop session open) and RX 0x0E (interaction state flag).",
+    "direction": "TX",
+    "tags": [
+      "npc",
+      "shop",
+      "world"
+    ]
+  },
+  "0x03": {
+    "name": "Character / Server Select",
+    "description": "Bidirectional character and server selection packet used during the login flow. TX: Client selects a character slot and server region. Layout TX: [1]=character slot (0x01=slot 1). RX: Server responds with the list of available game servers and their connection details. Layout RX: Contains server IPs and ports in UTF-16 (observed: 'localhost' at port 7777 when proxied, real server IPs in production). Server list entries appear to repeat in groups with 0x61 0x1E (=7777 LE) as the port.",
+    "direction": "BOTH",
+    "tags": [
+      "auth",
+      "login"
+    ]
+  },
+  "0xF3": {
+    "name": "Map Load Data",
+    "description": "Large server packet sent once on map entry, likely chunk/tile map data (~404 bytes).",
+    "direction": "RX",
+    "tags": [
+      "world",
+      "map"
+    ]
+  },
+  "0x04": {
+    "name": "World Join / Player Entity Announcement",
+    "description": "Client announces its player entity to the game server after the character state has been received. Sent immediately after RX 0x02 (Character State). Contains the player's entity ID and session identifiers. Layout: [1-3]=unknown, [4-7]=player entity ID (matches entity ID used in subsequent battle and movement packets), [8]=transaction token (0x1A), [9-15]=session data.",
+    "direction": "TX",
+    "tags": [
+      "world",
+      "auth",
+      "login"
+    ]
+  },
+  "0x05": {
+    "name": "Battle Event",
+    "description": "Observed during trainer battles — exact purpose unknown. Appears to carry battle event data. Observed in RX direction during active battles, contradicting earlier TX classification. Layout not yet decoded. Likely a move result, turn sequence, or battle state event.",
+    "direction": "BOTH",
+    "tags": [
+      "battle"
+    ]
+  },
+  "0x06": {
+    "name": "Player Movement Step",
+    "description": "Client sends a movement step to the server. CONFIRMED LAYOUT: [0-1]=Start X coord LE uint16, [2-3]=Start Y coord LE uint16, [4]=Direction & Speed flag (e.g., 0x80=South, 0x81=North, 0x82=West, 0x83=East). There is NO terrain flag or encounter accumulator sent by the client. The server calculates the destination coordinate and cross-references its own server-side map data to determine if the tile is grass, then rolls the encounter RNG. Server responds with 0x0C + 0x11 + 0x20.",
+    "direction": "TX",
+    "tags": [
+      "movement",
+      "world",
+      "encounter"
+    ]
+  },
+  "0x07": {
+    "name": "Direction Change",
+    "description": "Bidirectional direction change packet. TX: Client turns the player in place without moving; payload encodes the new facing direction. RX: Server updates an NPC or entity's facing direction (e.g. shop NPC turns to face the player when interaction is opened). RX Layout: [2]=facing direction byte, [3-4]=entity reference, [5-8]=entity ID (matches the NPC from TX 0x22), [9]=transaction token, [10]=unknown (observed: 0xFF).",
+    "direction": "BOTH",
+    "tags": [
+      "movement",
+      "world",
+      "npc"
+    ]
+  },
+  "0x08": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0x0A": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0x0B": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0x0C": {
+    "name": "Money Balance Update (Cosmetic)",
+    "description": "Server sends the player's current money balance to the client for display. CONFIRMED: Modifying this packet changes the in-game UI balance display but DOES NOT affect actual purchasing power. The server maintains an authoritative ledger and validates all transactions against its own records. Layout: [4-5]=balance LE uint16.",
+    "direction": "RX",
+    "tags": [
+      "money",
+      "visual",
+      "cosmetic"
+    ]
+  },
+  "0x0D": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0x0E": {
+    "name": "Interaction State Flag",
+    "description": "Server sets or clears the player's NPC interaction state. Sent at the start and end of any NPC dialogue or shop session. Layout: [2]=state byte (0x01=interaction active/dialog open, 0x00=interaction ended/dialog closed). Arrives as 0x01 when the shop opens and 0x00 when the menu selection (TX 0x21) is sent and the buy interface takes over.",
+    "direction": "RX",
+    "tags": [
+      "npc",
+      "shop",
+      "world"
+    ]
+  },
+  "0x0F": {
+    "name": "Position Restore (Post-Battle) / Give-Take Held Item (Pokémon)",
+    "description": "Bidirectional packet serving two distinct purposes. RX: Server places the player back on the overworld after a battle. CONFIRMED STATIC — bytes identical across multiple battles at same location, does NOT carry money. RX Layout: [2-3]=X coord LE uint16, [4-5]=Y coord LE uint16, [6-7]=zone ID, [8-9]=state (e.g. 90 08 = X:2192, E4 16 = Y:5860). TX: Client requests give or take of a held item on a Pokémon. Item ID 0xFFFF = null sentinel (remove/clear held item). TX Layout: [2-3]=Pokémon entity reference, [4-7]=Pokémon entity ID, [8]=transaction token (echoed back in RX 0x43 and 0x16 responses to correlate request/response), [9-10]=item ID LE uint16 (e.g. 0x138C=Pokéball, 0xFFFF=remove item), [11]=quantity.",
+    "direction": "BOTH",
+    "tags": [
+      "battle",
+      "world",
+      "movement",
+      "items",
+      "pokemon"
+    ]
+  },
+  "0x10": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0x11": {
+    "name": "Player Position Sync",
+    "description": "Server sends authoritative player position and state after a move (response to 0x06) or zone load. CONFIRMED BEHAVIOR: The server maintains a strict physics/movement simulation. If the client sends a TX 0x06 with invalid coordinates (e.g. wall hacking or spoofing safe tiles for 'Ghost Walking'), the server will recognize the mismatch and aggressively use this packet to snap the client back to its verified location (rubberbanding). 19 bytes.",
+    "direction": "RX",
+    "tags": [
+      "movement",
+      "world",
+      "sync",
+      "anti-cheat"
+    ]
+  },
+  "0x12": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0x13": {
+    "name": "Entity Update",
+    "description": "Server sends NPC or other player entity state (position, animation, id). Seen in bursts after map load.",
+    "direction": "RX",
+    "tags": [
+      "world",
+      "entity"
+    ]
+  },
+  "0x1B": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0x1C": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0x20": {
+    "name": "Tile / Cell Data / NPC Interact Initiation",
+    "description": "Bidirectional multi-purpose packet. RX (6 bytes): Server sends cell or encounter zone data for the tile the player stepped on. TX (short, ~6 bytes): Client sends tile/cell data during map handshake. TX (long, ~33 bytes): Client sends full position and NPC interaction initiation when walking up to an NPC — contains player coordinates, FF FF FF FF null entity sentinel at [6-9], and multiple session/hash blocks. Server responds with RX 0x20 (ACK), then RX 0x0E + 0x07 + 0x21 for the NPC dialogue flow.",
+    "direction": "BOTH",
+    "tags": [
+      "movement",
+      "world",
+      "npc"
+    ]
+  },
+  "0x28": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0x29": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0x2B": {
+    "name": "Battle Summary (Extended Position Restore)",
+    "description": "Appears ONLY after trainer battles. Shares the exact same 9-byte position prefix as 0x0F [00 00 X X Y Y zone zone level], then appends 4 extra bytes. CONFIRMED: byte[8] = 0x1A = 26 = opponent highest Pokemon level. NOTE: Prize money IS transmitted directly via RX 0x31 (found at [12-13] as LE uint16); earlier assumption that prize was client-derived was incorrect. Extra bytes [9-12]: [2B 00] = trainer NPC/class ID (43), [20 01] = 0x0120 = 288, possibly EXP or reward token. Arrives together with 0x0F; 0x0F is the position restore, 0x2B is the battle result extension.",
+    "direction": "RX",
+    "tags": [
+      "battle",
+      "trainer",
+      "world"
+    ]
+  },
+  "0x31": {
+    "name": "Battle Prize Money",
+    "description": "Server sends prize money amount to the client after a trainer battle victory. Arrives BEFORE TX 0x33 (battle screen dismiss). CONFIRMED: [12-13]=prize money LE uint16 (e.g. 0x0264=612 Pokédollars for Hiker battle). Layout: [2-3]=unknown (0x00 0x01 observed), [4]=0x00, [5-6]=unknown, [7-8]=unknown (0x18 0x00 observed), [9-10]=unknown (0x00 0x01), [11]=0xFF, [12-13]=prize money LE uint16, [14-19]=0x00 padding, [20-21]=unknown (0x02 0x00). Server credits money server-side when generating this packet — the TX packet that echoes this money value has not been identified, likely server-authoritative only.",
+    "direction": "RX",
+    "tags": [
+      "battle",
+      "trainer",
+      "money"
+    ]
+  },
+  "0x32": {
+    "name": "Battle State Flag / Battle Action Selection",
+    "description": "Bidirectional battle sequence packet. RX (3 bytes): Server sends a battle start signal or state flag (0x80 observed = active). TX (6 bytes): Battle-end response (observed during transition out). TX (5 bytes, CRITICAL): Client sends chosen battle action! CONFIRMED: When selecting a move, the client sends the LITERAL Move ID, not the slot index. Layout: [1-2]=0x00 0x00, [3-4]=Move ID LE uint16 (e.g., 0x0053=83=Fire Spin, 0x00E1=225=DragonBreath), [5]=0x00. CONFIRMED VALIDATION: The server strictly cross-references this ID against the Pokémon's actual server-side moveset. Sending an unlearned move (e.g. Aeroblast id 177) results in the server silently rejecting the action and dropping the client back to the move selection menu.",
+    "direction": "BOTH",
+    "tags": [
+      "battle",
+      "moves",
+      "action",
+      "anti-cheat"
+    ]
+  },
+  "0x33": {
+    "name": "Battle Turn Result (RX) / Battle Screen Dismiss (TX)",
+    "description": "Bidirectional with completely different meanings per direction. TX (1 byte, no payload): Client dismisses the post-battle results screen and signals return to overworld. Sent after TX 0xC2 (Battle Result echo). RX (27+ bytes): Server sends the result of a battle turn, encoding two entity participants (attacker and defender). Layout RX: [3-4]=participant A entity reference, [5-8]=participant A entity ID, [9-10]=value (0x46 or 0x48 observed — damage dealt? move ID?), [11-13]=unknown flags, [14-15]=participant B entity reference, [16-19]=participant B entity ID, [20+]=result data. Two RX 0x33 packets arrive per turn (one per exchange direction). NOTE: This RX packet is entirely unrelated to TX 0x33 despite sharing the opcode.",
+    "direction": "BOTH",
+    "tags": [
+      "battle",
+      "trainer"
+    ]
+  },
+  "0x34": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0x40": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0x4A": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0x4D": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0x4F": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0x55": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0x59": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0x63": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0x67": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0x6E": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0x90": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0x98": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0xA6": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0xAB": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0xAC": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0xB4": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0xB9": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0xBE": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0xC2": {
+    "name": "Battle Result",
+    "description": "Bidirectional battle result packet — server sends FIRST, client echoes back. RX: Server sends the battle outcome and session token after a trainer battle ends. The prize money is NOT in this packet — it is credited server-side when the server generates the RX. TX: Client echoes the RX payload verbatim, stripping only the padding byte at RX[1]=0x00. Layout RX: [1]=0x00 padding (stripped in TX echo), [2]=battle result (0x01=win, 0x00=lose), [3-5]=per-battle nonce (unique per match), [6]=session battle counter (increments each battle within the same login: observed 0xBA→0xBB), [7-8]=session ID (constant for the login session), [9-10]=0x0000 padding. Layout TX: identical to RX[2-10] with RX[1] dropped. Server likely rejects TX if bytes differ from what it sent.",
+    "direction": "BOTH",
+    "tags": [
+      "battle",
+      "trainer"
+    ]
+  },
+  "0xC4": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0xD3": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0xEA": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0xF1": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0xF5": {
+    "name": "Item Received / Item Sold Notification",
+    "description": "Server sends a popup notification for shop transactions. DISPLAY ONLY — purely cosmetic, arrives AFTER the server has already processed the transaction. BUY MODE (17 bytes): Layout: [2-3]=shop transaction ID, [6]=bag slot index, [8]=bag pocket ID (3=Poké Ball pocket), [10]=display quantity, [12]=entity type (0x01=item name lookup, 0x02=player name reference), [14]=required constant MUST be 0x01 or packet is silently rejected, [15-16]=item ID LE uint16. SELL MODE (23 bytes): Same as buy mode through [16], then extends with: [17]=sell-mode marker (0x02), [18]=unknown (0x11), [19-20]=sell price LE uint16 (e.g. 0x0064=100 Pokédollars for Potion/Pokéball), [21-22]=padding. Known item IDs (LE uint16): 0x138C=Pokéball, 0x138D=Safari Ball, 0x138E=Net Ball (sequential), 0x1399=Potion.",
+    "direction": "RX",
+    "tags": [
+      "inventory",
+      "shop",
+      "items",
+      "notification"
+    ]
+  },
+  "0xFC": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0x42": {
+    "name": "Inventory Slot Display",
+    "description": "RX: Server pushes a cosmetic inventory slot update to the client (DISPLAY ONLY — server state is always authoritative; injecting this packet only changes the visual, all server-side operations still validate against real inventory). Layout: [2-3]=slot index LE uint16, [4-7]=unknown, [8-11]=session/entity ID, [12-13]=item ID LE uint16, [14]=quantity, [15]=padding, [16]=unknown. NOTE: TX 0x42 was observed when the client attempted to sell a fake (display-injected) item — the server rejected it. The legitimate sell request packet is TX 0x24, not TX 0x42. Known item IDs (LE uint16): 0x138C=Pokéball, 0x138D=Safari Ball, 0x138E=Net Ball (sequential), 0x1399=Potion.",
+    "direction": "RX",
+    "tags": [
+      "inventory",
+      "items"
+    ]
+  },
+  "0x21": {
+    "name": "NPC Session Open / Menu Response",
+    "description": "Bidirectional NPC interaction packet used for both shop and trainer battle flows. RX: Server opens an NPC interaction session, echoing back the NPC entity reference and providing the NPC class ID. RX Layout: [2]=NPC type (0x00=shop, 0x02=trainer class like Lass, 0x04=trainer class like Cool Trainer), [3-5]=session data, [6]=transaction token, [9-10]=NPC entity reference (echoed from TX 0x22), [11-14]=NPC entity ID (echoed from TX 0x22), [15]=transaction token, [16-17]=NPC class ID LE uint16 (0x02BC=700 Pokémart, 0x04B0=1200 Lass). TX: Client responds to the session. SHOP: [1]=menu selection (0x00=Sell, 0x08=Buy). TRAINER BATTLE: [1] echoes RX[2] NPC type byte (0x02=accept Lass battle, 0x04=accept Cool Trainer battle). Server response after TX varies: shop sends RX 0x23 catalog; trainer sends RX 0x30 battle init.",
+    "direction": "BOTH",
+    "tags": [
+      "npc",
+      "shop",
+      "battle"
+    ]
+  },
+  "0x2D": {
+    "name": "Trainer Collision / Line-of-Sight Encounter",
+    "description": "Client sends when the player walks INTO a trainer's line of sight (involuntary encounter), as opposed to TX 0x22 which is voluntary NPC targeting. Replaces the TX 0x20 + TX 0x22 sequence used for voluntary interactions. Server responds with RX 0xB0 (trainer encounter ACK), then the standard RX 0x07, RX 0x0E, RX 0x21 battle handshake. Layout: [1-2]=unknown flags, [3]=unknown, [4-5]=NPC entity reference, [6-9]=NPC entity ID, [10]=transaction token, [11-12]=unknown (0x11 0x00 observed), [13-14]=unknown (0x07 0x00 observed).",
+    "direction": "TX",
+    "tags": [
+      "npc",
+      "battle",
+      "world"
+    ]
+  },
+  "0x16": {
+    "name": "Pokémon Status Update",
+    "description": "Multi-format Pokémon status packet. The subtype at [10-11] determines the layout. Common header (all formats): [2]=party slot index (0=first, 1=second), [3-4]=Pokémon entity reference, [5-8]=Pokémon entity ID, [9]=transaction token. HELD ITEM format ([10-11]=00 00, outside battle, 16 bytes): [12-13]=item ID LE uint16 (0x0000=no item, 0x138C=Pokéball), [14-15]=quantity. HP UPDATE format ([10-11]=01 00, in battle, 19 bytes): [14-15]=current HP LE uint16, [16-17]=max HP LE uint16. FULL STATS format ([10-11]=8A 00, in battle, 41 bytes): [14+]=all stats as consecutive LE uint16 pairs — HP, Attack, Defense, Sp.Atk, Sp.Def, Speed, followed by additional unknown values (possibly level, moves, or EVs). Both Pokémon stat dumps arrive sequentially when a switch or knock-out occurs. POST-KNOCKOUT format ([10-11]=1B 02, in battle, ~35 bytes): Sent alongside the 8A 00 full stats dump during a knock-out. [14-15]=unknown (0x11 0x75 observed), [16-17]=unknown, [18+]=stat block similar to 8A 00 format. Purpose not yet fully decoded.",
+    "direction": "RX",
+    "tags": [
+      "battle",
+      "items",
+      "pokemon"
+    ]
+  },
+  "0xB0": {
+    "name": "Trainer Encounter ACK",
+    "description": "Server acknowledges a trainer line-of-sight collision (TX 0x2D). Echoes the NPC entity reference and ID back to confirm the encounter is valid and the battle sequence will proceed. Layout: [2]=unknown, [3-4]=NPC entity reference (echoed from TX 0x2D [4-5]), [5-8]=NPC entity ID (echoed from TX 0x2D [6-9]), [9]=transaction token, [10]=status (0x01=encounter confirmed). Followed by RX 0x07 (NPC faces player), RX 0x0E (interaction active), and RX 0x21 (battle session open).",
+    "direction": "RX",
+    "tags": [
+      "npc",
+      "battle",
+      "world"
+    ]
+  },
+  "0x1A": {
+    "name": "Battle Entity Action",
+    "description": "Observed during trainer battles, appears mid-turn alongside RX 0x33 (Battle Turn Result). Carries a single entity reference and two action/value bytes. Possibly a move effectiveness, status effect trigger, or ability activation event. Layout: [2]=unknown (0x00), [3]=entity reference high byte (0xC0 observed), [4-5]=entity reference, [6-9]=entity ID, [9]=transaction token (0x1A observed), [10]=action type (0x03 observed), [11]=action value (0x0D=13 observed).",
+    "direction": "RX",
+    "tags": [
+      "battle"
+    ]
+  },
+  "0x35": {
+    "name": "Battle Sub-Event",
+    "description": "Observed mid-battle during Pokémon knock-out and switch sequences. Exact purpose not yet decoded. Appears alongside 0x16 and 0x79 during battle state changes. Layout: [1]=type byte (0x01 observed), [2+]=battle sequence data.",
+    "direction": "RX",
+    "tags": [
+      "battle"
+    ]
+  },
+  "0x38": {
+    "name": "Batch / Container Packet",
+    "description": "A wrapper packet that embeds other packets in its payload. Used to batch multiple related packets together. Layout: [1-17]=zero-padded header (18 bytes), [18]=embedded packet opcode (e.g. 0x33=Battle Screen Dismiss, 0x11=Player Position Sync), [19+]=embedded packet payload. Two variants observed in battle: one embedding opcode 0x33, one embedding opcode 0x11. Sent during battle state transitions (Pokémon knock-out / battle end).",
+    "direction": "RX",
+    "tags": [
+      "battle",
+      "world"
+    ]
+  },
+  "0x79": {
+    "name": "Battle Entity Event",
+    "description": "Sent during Pokémon knock-outs and switches in trainer battles. Appears for both the opponent and player Pokémon simultaneously (one packet per affected Pokémon). Layout: [2]=party slot index (0=player first, 1=player second), [3-4]=Pokémon entity reference, [5-8]=Pokémon entity ID, [9]=transaction token, [10-11]=unknown value (0x004B=75 observed — possibly Pokémon species ID or EXP?), [12-13]=0x0000, [14]=unknown (0x01), [15-16]=unknown (0x0026=38 observed — possibly level or EXP chunk), [17-18]=0x0000. Same values observed for both Pokémon in the same battle event.",
+    "direction": "RX",
+    "tags": [
+      "battle",
+      "pokemon"
+    ]
+  },
+  "0x17": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0x27": {
+    "name": "Interact Button",
+    "description": "When player selects interact, default \"Z\"",
+    "direction": "TX",
+    "tags": []
+  },
+  "0x9B": {
+    "name": "",
+    "description": "",
+    "direction": "TX",
+    "tags": []
+  },
+  "0x36": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0xFA": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0x26": {
+    "name": "",
+    "description": "",
+    "direction": "TX",
+    "tags": []
+  },
+  "0x43": {
+    "name": "Server-Confirmed Slot Update",
+    "description": "Server confirms slot updates after a TX 0x0F give-item-to-Pokémon request. Arrives TWICE in sequence: first for the player bag slot decrement (Pokéball count goes down), second for the Pokémon held item slot increment. The transaction token at [10] matches the token from the originating TX 0x0F [8], allowing request/response correlation. Layout: [2-3]=slot index LE uint16, [4-5]=unknown (observed: 0x5008), [6-9]=entity ID, [10]=transaction token.",
+    "direction": "RX",
+    "tags": [
+      "inventory",
+      "items",
+      "pokemon"
+    ]
+  },
+  "0x25": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0xFD": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0xA8": {
+    "name": "",
+    "description": "",
+    "direction": "TX",
+    "tags": []
+  },
+  "0x18": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0x41": {
+    "name": "Shop Buy Result / Inventory Write",
+    "description": "Server sends the result of a shop purchase (TX 0x23 buy request). Arrives alongside RX 0x0C (ACK) and RX 0xF5 (notification). May be the authoritative inventory write (as opposed to the cosmetic RX 0x42). Contains the same session ID block as 0x42. Layout: [2-9]=session ID block (matches 0x42 [4-11] with a 2-byte offset shift), [10-11]=unknown (observed: 0x05 0x00 — possibly item count or slot assignment).",
+    "direction": "RX",
+    "tags": [
+      "inventory",
+      "shop",
+      "items"
+    ]
+  },
+  "0x2A": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0x70": {
+    "name": "",
+    "description": "",
+    "direction": "TX",
+    "tags": []
+  },
+  "0x23": {
+    "name": "Shop Buy Request / Shop Catalog",
+    "description": "Bidirectional shop transaction packet. TX: Client sends a buy request to the server. SERVER VALIDATES: money balance AND that the item is in the active shop's inventory (established by TX 0x22 NPC session). Quantity IS server-trusted — buying qty 5 deducts full cost and delivers 5 real items. TX Layout: [1-2]=item ID LE uint16 (0x138C=Pokéball etc.), [3]=quantity (0x00=no purchase, 0xFF=rejected as too expensive), [4-5]=unknown. RX BUY MODE (7 bytes): Server sends buy item catalog after TX 0x21 [1]=0x08. Layout: [1]=status (0x01=success), [2]=transaction token, [3-4]=shop token, [5-6]=item count LE uint16 (e.g. 0x000C=12 items). RX SELL MODE (67 bytes): Server sends the player's full sellable inventory catalog after TX 0x21 [1]=0x00. Each entry encodes a bag slot session reference (used in subsequent TX 0x24 sell requests) along with item data. Much larger than buy catalog because it represents the player's entire bag.",
+    "direction": "BOTH",
+    "tags": [
+      "shop",
+      "items",
+      "inventory"
+    ]
+  },
+  "0x24": {
+    "name": "Sell Request",
+    "description": "Client sends a sell request to the server after selecting an item from the sell catalog (RX 0x23 sell mode). The item is identified by a server-assigned slot session reference (NOT by item ID), which comes from the RX 0x23 sell catalog. SERVER VALIDATES: actual item count in slot — qty > available is silently rejected. Slot references are position-based: if items in a slot change after catalog generation, the server will sell whatever is currently in that position. TX Layout: [2-7]=slot session reference (6 bytes, server-assigned in RX 0x23 sell catalog), [8]=transaction token (echoed in RX 0x43 [10] for correlation), [9]=quantity to sell (server-validated against actual stock), [10]=padding. Server responds with RX 0x43 (slot update) + RX 0x0C (ACK) + RX 0xF5 (sell notification with price at [19-20]).",
+    "direction": "TX",
+    "tags": [
+      "shop",
+      "items",
+      "inventory"
+    ]
+  },
+  "0xFF": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0xB3": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0x93": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0xE2": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0x1E": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0x72": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0x9C": {
+    "name": "",
+    "description": "",
+    "direction": "TX",
+    "tags": []
+  },
+  "0x14": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0x37": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0x64": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0x95": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0x99": {
+    "name": "",
+    "description": "",
+    "direction": "TX",
+    "tags": []
+  },
+  "0x97": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  },
+  "0x6D": {
+    "name": "",
+    "description": "",
+    "direction": "RX",
+    "tags": []
+  }
+}
